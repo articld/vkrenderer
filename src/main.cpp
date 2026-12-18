@@ -41,18 +41,25 @@ private:
     vk::raii::Context context;
     vk::raii::Instance instance = nullptr;
     vk::raii::DebugUtilsMessengerEXT debugMessenger = nullptr;
+
     vk::raii::PhysicalDevice physicalDevice = nullptr;
+    vk::raii::Device device = nullptr;
     std::vector<const char*> requiredDeviceExtensions = {vk::KHRSwapchainExtensionName};
+
+    vk::raii::Queue graphicsQueue = nullptr;
 
     void initWindow() {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
         glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
         window = glfwCreateWindow(WIDTH, HEIGHT, "Vulkan", nullptr, nullptr);
     }
+
     void initVulkan() {
         createInstance();
         setupDebugMessenger();
         pickPhysicalDevice();
+        createLogicalDevice();
+
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();
         }
@@ -164,17 +171,17 @@ private:
         physicalDevice = *devIter;
     }
 
-    bool isDeviceSuitable(vk::raii::PhysicalDevice const& device) {
-        bool supportsVulkan1_3 = device.getProperties().apiVersion >= vk::ApiVersion13;
+    bool isDeviceSuitable(vk::raii::PhysicalDevice const& physicalDevice) {
+        bool supportsVulkan1_3 = physicalDevice.getProperties().apiVersion >= vk::ApiVersion13;
 
         //controlla che ci sia il supporto per la famiglia di code "graphics"
-        auto queueFamilies = device.getQueueFamilyProperties();
+        auto queueFamilies = physicalDevice.getQueueFamilyProperties();
         bool supportsGraphics = std::ranges::any_of(queueFamilies, [](auto const& qfp)
         {   return !!(qfp.queueFlags & vk::QueueFlagBits::eGraphics);   }
         );
 
         //controlla che tutte le estensioni siano presenti nel dispositivo
-        auto availableDeviceExtensions = device.enumerateDeviceExtensionProperties();
+        auto availableDeviceExtensions = physicalDevice.enumerateDeviceExtensionProperties();
         bool supportsAllRequiredExtensions =
             std::ranges::all_of( requiredDeviceExtensions,
                 [&availableDeviceExtensions](auto const& requiredDeviceExtension) {
@@ -185,7 +192,7 @@ private:
                 }
                 );
         //controlla se il dispositivo supporta alcune feature (shader draw parameters, dynamic rendering, extended dynamic state)
-        auto features = device.template getFeatures2<vk::PhysicalDeviceFeatures2,
+        auto features = physicalDevice.template getFeatures2<vk::PhysicalDeviceFeatures2,
                                                      vk::PhysicalDeviceVulkan11Features,
                                                      vk::PhysicalDeviceVulkan13Features,
                                                      vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>();
@@ -193,6 +200,49 @@ private:
                                         features.template get<vk::PhysicalDeviceVulkan13Features>().dynamicRendering &&
                                         features.template get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>().extendedDynamicState;
         return supportsVulkan1_3 && supportsGraphics && supportsAllRequiredExtensions && supportsRequiredFeatures;
+    }
+
+    void createLogicalDevice() {
+        //trova e prende la queue grafica, trova la distanza dal vettore delle proprietà
+        std::vector<vk::QueueFamilyProperties> queueFamilyProperties = physicalDevice.getQueueFamilyProperties();
+        auto graphicsQueueFamilyProperty = std::ranges::find_if(queueFamilyProperties,
+            [](auto const &qfp)
+                {   return (qfp.queueFlags & vk::QueueFlagBits::eGraphics) != static_cast<vk::QueueFlags>(0);   }
+            );
+        auto graphicsIndex = static_cast<uint32_t>(std::distance(queueFamilyProperties.begin(), graphicsQueueFamilyProperty));
+
+        //https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/00_Setup/04_Logical_device_and_queues.html#_enabling_additional_device_features
+        vk::StructureChain<vk::PhysicalDeviceFeatures2,
+            vk::PhysicalDeviceVulkan11Features,
+            vk::PhysicalDeviceVulkan13Features,
+            vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT> featureChain= {
+            {}, //vk::PhsyicalDeviceFeatures 2, vuota
+            {.shaderDrawParameters = true}, //abilita lo il draw shader da vulkan 1.1
+            {.dynamicRendering = true},
+            {.extendedDynamicState = true}
+        };
+
+        //si abilitano le estensioni del device necessarie
+        std::vector<const char*> requiredDeviceExtensions = {
+            vk::KHRSwapchainExtensionName
+        };
+
+        float queuePriority = 0.5f;
+        vk::DeviceQueueCreateInfo deviceQueueCreateInfo{
+            .queueFamilyIndex = graphicsIndex,
+            .queueCount = 1,
+            .pQueuePriorities = &queuePriority,
+        };
+
+        vk::DeviceCreateInfo deviceCreateInfo{
+            .pNext = &featureChain.get<vk::PhysicalDeviceFeatures2>(),
+            .queueCreateInfoCount = 1,
+            .pQueueCreateInfos = &deviceQueueCreateInfo,
+            .enabledExtensionCount = static_cast<uint32_t>(requiredDeviceExtensions.size()),
+            .ppEnabledExtensionNames = requiredDeviceExtensions.data()
+        };
+        device = vk::raii::Device(physicalDevice, deviceCreateInfo);
+        graphicsQueue = vk::raii::Queue(device, graphicsIndex, 0);
     }
 
     void mainLoop() {}
