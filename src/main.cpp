@@ -41,6 +41,8 @@ private:
     vk::raii::Context context;
     vk::raii::Instance instance = nullptr;
     vk::raii::DebugUtilsMessengerEXT debugMessenger = nullptr;
+    vk::raii::PhysicalDevice physicalDevice = nullptr;
+    std::vector<const char*> requiredDeviceExtensions = {vk::KHRSwapchainExtensionName};
 
     void initWindow() {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -50,6 +52,7 @@ private:
     void initVulkan() {
         createInstance();
         setupDebugMessenger();
+        pickPhysicalDevice();
         while (!glfwWindowShouldClose(window)) {
             glfwPollEvents();
         }
@@ -148,6 +151,48 @@ private:
             std::cerr << "Validation layer: type "<< to_string(type) << "msg: " << pCallbackData->pMessage << std::endl;
         }
         return vk::False;
+    }
+
+    void pickPhysicalDevice() {
+        auto const physicalDevices = instance.enumeratePhysicalDevices();
+        auto const devIter = std::ranges::find_if(physicalDevices, [&](auto const &physicalDevice) {
+            return isDeviceSuitable(physicalDevice);
+        });
+        if (devIter == physicalDevices.end()) {
+            throw std::runtime_error("Failed to find a suitable GPU!");
+        }
+        physicalDevice = *devIter;
+    }
+
+    bool isDeviceSuitable(vk::raii::PhysicalDevice const& device) {
+        bool supportsVulkan1_3 = device.getProperties().apiVersion >= vk::ApiVersion13;
+
+        //controlla che ci sia il supporto per la famiglia di code "graphics"
+        auto queueFamilies = device.getQueueFamilyProperties();
+        bool supportsGraphics = std::ranges::any_of(queueFamilies, [](auto const& qfp)
+        {   return !!(qfp.queueFlags & vk::QueueFlagBits::eGraphics);   }
+        );
+
+        //controlla che tutte le estensioni siano presenti nel dispositivo
+        auto availableDeviceExtensions = device.enumerateDeviceExtensionProperties();
+        bool supportsAllRequiredExtensions =
+            std::ranges::all_of( requiredDeviceExtensions,
+                [&availableDeviceExtensions](auto const& requiredDeviceExtension) {
+                   return std::ranges::any_of(availableDeviceExtensions,
+                       [requiredDeviceExtension](auto const& availableDeviceExtension) {
+                           return strcmp(availableDeviceExtension.extensionName, requiredDeviceExtension) == 0;
+                       });
+                }
+                );
+        //controlla se il dispositivo supporta alcune feature (shader draw parameters, dynamic rendering, extended dynamic state)
+        auto features = device.template getFeatures2<vk::PhysicalDeviceFeatures2,
+                                                     vk::PhysicalDeviceVulkan11Features,
+                                                     vk::PhysicalDeviceVulkan13Features,
+                                                     vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>();
+        bool supportsRequiredFeatures = features.template get<vk::PhysicalDeviceVulkan11Features>().shaderDrawParameters &&
+                                        features.template get<vk::PhysicalDeviceVulkan13Features>().dynamicRendering &&
+                                        features.template get<vk::PhysicalDeviceExtendedDynamicStateFeaturesEXT>().extendedDynamicState;
+        return supportsVulkan1_3 && supportsGraphics && supportsAllRequiredExtensions && supportsRequiredFeatures;
     }
 
     void mainLoop() {}
