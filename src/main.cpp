@@ -42,6 +42,8 @@ private:
     vk::raii::Instance instance = nullptr;
     vk::raii::DebugUtilsMessengerEXT debugMessenger = nullptr;
 
+    vk::raii::SurfaceKHR surface = nullptr;
+
     vk::raii::PhysicalDevice physicalDevice = nullptr;
     vk::raii::Device device = nullptr;
     std::vector<const char*> requiredDeviceExtensions = {vk::KHRSwapchainExtensionName};
@@ -57,6 +59,7 @@ private:
     void initVulkan() {
         createInstance();
         setupDebugMessenger();
+        createSurface();
         pickPhysicalDevice();
         createLogicalDevice();
 
@@ -160,6 +163,16 @@ private:
         return vk::False;
     }
 
+    void createSurface() {
+        //oggetto vulkan c
+        VkSurfaceKHR _surface;
+        if (glfwCreateWindowSurface(*instance, window, nullptr, &_surface) != VK_SUCCESS) {
+            throw std::runtime_error("Failed to create window surface!");
+        }
+        //converto _surface in un oggetto c++
+        surface = vk::raii::SurfaceKHR(instance, _surface);
+    }
+
     void pickPhysicalDevice() {
         auto const physicalDevices = instance.enumeratePhysicalDevices();
         auto const devIter = std::ranges::find_if(physicalDevices, [&](auto const &physicalDevice) {
@@ -203,13 +216,20 @@ private:
     }
 
     void createLogicalDevice() {
-        //trova e prende la queue grafica, trova la distanza dal vettore delle proprietà
         std::vector<vk::QueueFamilyProperties> queueFamilyProperties = physicalDevice.getQueueFamilyProperties();
-        auto graphicsQueueFamilyProperty = std::ranges::find_if(queueFamilyProperties,
-            [](auto const &qfp)
-                {   return (qfp.queueFlags & vk::QueueFlagBits::eGraphics) != static_cast<vk::QueueFlags>(0);   }
-            );
-        auto graphicsIndex = static_cast<uint32_t>(std::distance(queueFamilyProperties.begin(), graphicsQueueFamilyProperty));
+
+        //verifica se la scheda supporta la queue di presentazione e ha overlap con la queue grafica
+        uint32_t queueIndex = ~0;
+        for (uint32_t qfpIndex = 0; qfpIndex < queueFamilyProperties.size(); qfpIndex++) {
+            if ((queueFamilyProperties[qfpIndex].queueFlags & vk::QueueFlagBits::eGraphics) &&
+                physicalDevice.getSurfaceSupportKHR(qfpIndex, *surface)) {
+                queueIndex = qfpIndex;
+                break;
+            }
+        }
+        if (queueIndex == ~0) {
+            throw std::runtime_error("Could not find a queue for graphics and presentation -> terminating");
+        }
 
         //https://docs.vulkan.org/tutorial/latest/03_Drawing_a_triangle/00_Setup/04_Logical_device_and_queues.html#_enabling_additional_device_features
         vk::StructureChain<vk::PhysicalDeviceFeatures2,
@@ -222,14 +242,10 @@ private:
             {.extendedDynamicState = true}
         };
 
-        //si abilitano le estensioni del device necessarie
-        std::vector<const char*> requiredDeviceExtensions = {
-            vk::KHRSwapchainExtensionName
-        };
-
+        //si va a creare la queue grafica
         float queuePriority = 0.5f;
         vk::DeviceQueueCreateInfo deviceQueueCreateInfo{
-            .queueFamilyIndex = graphicsIndex,
+            .queueFamilyIndex = queueIndex,
             .queueCount = 1,
             .pQueuePriorities = &queuePriority,
         };
@@ -242,7 +258,7 @@ private:
             .ppEnabledExtensionNames = requiredDeviceExtensions.data()
         };
         device = vk::raii::Device(physicalDevice, deviceCreateInfo);
-        graphicsQueue = vk::raii::Queue(device, graphicsIndex, 0);
+        graphicsQueue = vk::raii::Queue(device, queueIndex, 0);
     }
 
     void mainLoop() {}
