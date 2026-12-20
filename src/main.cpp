@@ -69,6 +69,7 @@ private:
         pickPhysicalDevice();
         createLogicalDevice();
         createSwapChain();
+        createImageViews();
     }
 
     void createInstance() {
@@ -340,6 +341,24 @@ private:
             minImageCount = surfaceCapabilities.maxImageCount;
         }
         return minImageCount;
+    }
+
+    void createImageViews() {
+        //image view: una vista sull'immagine, quindi come la deve accedere. in questo caso ci si occupa della swapchain
+        assert(swapChainImageViews.empty());
+        vk::ImageViewCreateInfo imageViewCreateInfo{
+            .viewType = vk::ImageViewType::e2D,
+            .format = swapChainSurfaceFormat.format,
+            //.components si usa il default, ma si può utilizzare per mescolare i colori
+            //subresourceRange: qual'è lo scopo dell'immagine e quale parte dell'immagine bisogna accedere
+            .subresourceRange = vk::ImageSubresourceRange{ vk::ImageAspectFlagBits::eColor, 0 , 1, 0, 1 }
+        };
+
+        //al momento è sufficiente per visualizzare una texture
+        for (auto &image : swapChainImages) {
+            imageViewCreateInfo.image = image;
+            swapChainImageViews.emplace_back(device, imageViewCreateInfo);
+        }
     }
 
     void mainLoop() {
