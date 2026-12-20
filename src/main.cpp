@@ -11,6 +11,8 @@ import vulkan_hpp;
 #include <iostream>
 #include <stdexcept>
 #include <cstdlib>
+#include <limits>
+#include <algorithm>
 
 constexpr uint32_t WIDTH = 800;
 constexpr uint32_t HEIGHT = 600;
@@ -41,14 +43,18 @@ private:
     vk::raii::Context context;
     vk::raii::Instance instance = nullptr;
     vk::raii::DebugUtilsMessengerEXT debugMessenger = nullptr;
-
     vk::raii::SurfaceKHR surface = nullptr;
-
     vk::raii::PhysicalDevice physicalDevice = nullptr;
     vk::raii::Device device = nullptr;
+    vk::raii::Queue graphicsQueue = nullptr;
+    vk::raii::SwapchainKHR swapChain = nullptr;
+    std::vector<vk::Image> swapChainImages;
+    vk::SurfaceFormatKHR swapChainSurfaceFormat;
+    vk::Extent2D swapChainExtent;
+    std::vector<vk::raii::ImageView> swapChainImageViews;
+
     std::vector<const char*> requiredDeviceExtensions = {vk::KHRSwapchainExtensionName};
 
-    vk::raii::Queue graphicsQueue = nullptr;
 
     void initWindow() {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -62,10 +68,7 @@ private:
         createSurface();
         pickPhysicalDevice();
         createLogicalDevice();
-
-        while (!glfwWindowShouldClose(window)) {
-            glfwPollEvents();
-        }
+        createSwapChain();
     }
 
     void createInstance() {
@@ -261,7 +264,89 @@ private:
         graphicsQueue = vk::raii::Queue(device, queueIndex, 0);
     }
 
-    void mainLoop() {}
+    void createSwapChain() {
+        vk::SurfaceCapabilitiesKHR surfaceCapabilities = physicalDevice.getSurfaceCapabilitiesKHR(*surface);
+        swapChainExtent = chooseSwapExtent(surfaceCapabilities);
+        uint32_t minImageCount = chooseSwapMinImageCount(surfaceCapabilities);
+
+        std::vector<vk::SurfaceFormatKHR> availableFormats = physicalDevice.getSurfaceFormatsKHR(*surface);
+        swapChainSurfaceFormat = chooseSwapSurfaceFormat(availableFormats);
+
+        std::vector<vk::PresentModeKHR> availablePresentModes = physicalDevice.getSurfacePresentModesKHR(*surface);
+        vk::PresentModeKHR presentMode = chooseSwapPresentMode(availablePresentModes);
+
+        vk::SwapchainCreateInfoKHR swapChainCreateInfo{
+            .surface = *surface,
+            .minImageCount = minImageCount,
+            .imageFormat = swapChainSurfaceFormat.format,
+            .imageColorSpace = swapChainSurfaceFormat.colorSpace,
+            .imageExtent = swapChainExtent,
+            //numero di layer per ogni immagine >1 se immagine stereoscopica
+            .imageArrayLayers = 1,
+            //per cosa si usa l'immagine. siccome si fa render diretti, si usa come color attachment
+            .imageUsage = vk::ImageUsageFlagBits::eColorAttachment,
+            //come gestire le immagini dello swap chain se sono usate da più queue. In questo caso una queue family ha l'immagine.
+            .imageSharingMode = vk::SharingMode::eExclusive,
+            //si può scegliere di applicare una trasfromazioni alle immagini (se supportato). es. rotazione di 90°
+            .preTransform = surfaceCapabilities.currentTransform,
+            //si usa per il blending con altre finestre nel sistema di windowing.
+            .compositeAlpha = vk::CompositeAlphaFlagBitsKHR::eOpaque,
+            .presentMode = presentMode,
+            //non ci interessa il colore del pixel che è oscurato (a livello di finestre)
+            .clipped = true
+        };
+        //servirà in caso di resizing della finestra
+        swapChainCreateInfo.oldSwapchain = nullptr;
+
+        swapChain = vk::raii::SwapchainKHR(device, swapChainCreateInfo);
+        swapChainImages = swapChain.getImages();
+    }
+
+    vk::SurfaceFormatKHR chooseSwapSurfaceFormat(std::vector<vk::SurfaceFormatKHR> const& availableFormats) {
+        const auto formatIt = std::ranges::find_if(availableFormats, [](const auto& format) {
+            return format.format == vk::Format::eB8G8R8A8Srgb && format.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear;
+        });
+        return formatIt != availableFormats.end() ? *formatIt : availableFormats[0];
+    }
+
+    vk::PresentModeKHR chooseSwapPresentMode(std::vector<vk::PresentModeKHR> const& availablePresentModes) {
+        assert(std::ranges::any_of(availablePresentModes, [](auto presentMode ) {
+                return presentMode == vk::PresentModeKHR::eFifo;
+        }));
+        return std::ranges::any_of(availablePresentModes, [](const vk::PresentModeKHR value) {
+            return vk::PresentModeKHR::eMailbox == value;
+        })? vk::PresentModeKHR::eMailbox : vk::PresentModeKHR::eFifo;
+    }
+
+    vk::Extent2D chooseSwapExtent(vk::SurfaceCapabilitiesKHR const& capabilities) {
+        // currentExtent is only set to the special "undefined" value described above
+        // when the window manager lets us choose the extent ourselves; any other value
+        // means the surface already dictates a fixed extent that we must use as-is.
+        if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max()) {
+            return capabilities.currentExtent;
+        }
+        int width, height;
+        glfwGetFramebufferSize(window, &width, &height);
+
+        return{
+            std::clamp<uint32_t>(width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width),
+            std::clamp<uint32_t>(height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height)
+        };
+    }
+
+    uint32_t chooseSwapMinImageCount(vk::SurfaceCapabilitiesKHR const& surfaceCapabilities) {
+        auto minImageCount = std::max(3u, surfaceCapabilities.minImageCount);
+        if ((0 < surfaceCapabilities.maxImageCount) && (surfaceCapabilities.maxImageCount < minImageCount)) {
+            minImageCount = surfaceCapabilities.maxImageCount;
+        }
+        return minImageCount;
+    }
+
+    void mainLoop() {
+        while (!glfwWindowShouldClose(window)) {
+            glfwPollEvents();
+        }
+    }
     void cleanup() {}
 };
 
