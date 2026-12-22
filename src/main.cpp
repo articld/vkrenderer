@@ -53,6 +53,8 @@ private:
     vk::Extent2D swapChainExtent;
     std::vector<vk::raii::ImageView> swapChainImageViews;
 
+    vk::PipelineLayout pipelineLayout = nullptr;
+
     std::vector<const char*> requiredDeviceExtensions = {vk::KHRSwapchainExtensionName};
 
 
@@ -379,10 +381,55 @@ private:
     void createGraphicsPipeline() {
         auto shaderCode = readFile("../shaders/slang.spv");
         vk::raii::ShaderModule shaderModule = createShaderModule(shaderCode);
+
+        std::vector<vk::DynamicState> dynamicStates = {
+            vk::DynamicState::eViewport,
+            vk::DynamicState::eScissor
+        };
+
+        vk::PipelineDynamicStateCreateInfo dynamicState{
+            .dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
+            .pDynamicStates = dynamicStates.data()
+        };
+
+        //serve per i valori uniformi nello shader
+        vk::PipelineLayoutCreateInfo pipelineLayoutInfo{
+            .setLayoutCount = 0,
+            .pushConstantRangeCount = 0,
+        };
+        pipelineLayout = vk::raii::PipelineLayout(device, pipelineLayoutInfo);
+
+        //non usato perché i dati dei vertici sono nello shader
+        vk::PipelineVertexInputStateCreateInfo vertexInputInfo;
+        vk::PipelineInputAssemblyStateCreateInfo inputAssembly{
+            .topology = vk::PrimitiveTopology::eTriangleList
+        };
         vk::PipelineShaderStageCreateInfo VertShaderStageInfo{
             .stage = vk::ShaderStageFlagBits::eVertex,
             .module = shaderModule,
             .pName = "vertMain"
+        };
+
+        vk::PipelineViewportStateCreateInfo viewportState{
+            .viewportCount = 1,
+            .scissorCount = 1
+        };
+
+        vk::PipelineRasterizationStateCreateInfo rasterizer{
+            //anzichè clippare le primitive si clampano, utile per shadowmap
+            .depthClampEnable = vk::False,
+            //se true, la geometria non passa alla fase di rasterizzazione. disabilita output al framebuffer
+            .rasterizerDiscardEnable = vk::False,
+            .polygonMode = vk::PolygonMode::eFill,
+            .cullMode = vk::CullModeFlagBits::eBack,
+            .frontFace = vk::FrontFace::eClockwise,
+            .depthBiasEnable = vk::False,
+            .lineWidth = 1.0f
+        };
+
+        vk::PipelineMultisampleStateCreateInfo multisampling{
+            .rasterizationSamples = vk::SampleCountFlagBits::e1,
+            .sampleShadingEnable = vk::False
         };
 
         vk::PipelineShaderStageCreateInfo FragShaderStageInfo{
@@ -390,9 +437,26 @@ private:
             .module = shaderModule,
             .pName = "fragMain"
         };
+
+        vk::PipelineDepthStencilStateCreateInfo depthStencil{};
+
+        vk::PipelineColorBlendAttachmentState colorBlendAttachment{
+            .blendEnable = vk::False,
+            .colorWriteMask = vk::ColorComponentFlagBits::eR |
+                              vk::ColorComponentFlagBits::eG |
+                              vk::ColorComponentFlagBits::eB |
+                              vk::ColorComponentFlagBits::eA
+        };
+        vk::PipelineColorBlendStateCreateInfo colorBlending{
+            .logicOpEnable = vk::False,
+            .logicOp = vk::LogicOp::eCopy,
+            .attachmentCount = 1,
+            .pAttachments = &colorBlendAttachment,
+        };
+
         vk::PipelineShaderStageCreateInfo shaderStages[] = {
             VertShaderStageInfo,
-            FragShaderStageInfo
+            FragShaderStageInfo,
         };
     }
 
