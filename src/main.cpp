@@ -11,6 +11,7 @@ import vulkan_hpp;
 #include <iostream>
 #include <stdexcept>
 #include <cstdlib>
+#include <fstream>
 #include <limits>
 #include <algorithm>
 
@@ -26,7 +27,6 @@ constexpr bool enableValidationLayers = false;
 #else
 constexpr bool enableValidationLayers = true;
 #endif
-
 
 class HelloTriangleApplication {
 public:
@@ -70,6 +70,7 @@ private:
         createLogicalDevice();
         createSwapChain();
         createImageViews();
+        createGraphicsPipeline();
     }
 
     void createInstance() {
@@ -359,6 +360,50 @@ private:
             imageViewCreateInfo.image = image;
             swapChainImageViews.emplace_back(device, imageViewCreateInfo);
         }
+    }
+
+    static std::vector<char> readFile(const std::string& filename) {
+        //si legge dalla fine del file (in binario) per utilizzare la posizione di lettura
+        //per determinare la dimensione del file e allocare un buffer
+        std::ifstream file(filename, std::ios::ate | std::ios::binary);
+        if (!file.is_open()) {
+            throw std::runtime_error("Failed to open file!");
+        }
+        std::vector<char> buffer(file.tellg());
+        file.seekg(0, std::ios::beg);
+        file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        file.close();
+        return buffer;
+    }
+
+    void createGraphicsPipeline() {
+        auto shaderCode = readFile("../shaders/slang.spv");
+        vk::raii::ShaderModule shaderModule = createShaderModule(shaderCode);
+        vk::PipelineShaderStageCreateInfo VertShaderStageInfo{
+            .stage = vk::ShaderStageFlagBits::eVertex,
+            .module = shaderModule,
+            .pName = "vertMain"
+        };
+
+        vk::PipelineShaderStageCreateInfo FragShaderStageInfo{
+            .stage = vk::ShaderStageFlagBits::eFragment,
+            .module = shaderModule,
+            .pName = "fragMain"
+        };
+        vk::PipelineShaderStageCreateInfo shaderStages[] = {
+            VertShaderStageInfo,
+            FragShaderStageInfo
+        };
+    }
+
+    //nodiscard si usa per dare un warning a compilatore casomai il return è ignorato
+    [[nodiscard]] vk::raii::ShaderModule createShaderModule(const std::vector<char>& code) const {
+        vk::ShaderModuleCreateInfo createInfo{
+            .codeSize = code.size() * sizeof(char),
+            .pCode = reinterpret_cast<const uint32_t*>(code.data())
+        };
+        vk::raii::ShaderModule shaderModule{device, createInfo};
+        return shaderModule;
     }
 
     void mainLoop() {

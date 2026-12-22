@@ -70,6 +70,34 @@ else()
   )
 endif()
 
+function(add_slang_shader_target TARGET)
+  cmake_parse_arguments(SHADER "" "" "SOURCES" ${ARGN})
+
+  set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+  set(SHADER_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+  set(SHADER_OUTPUT "${SHADER_OUTPUT_DIR}/slang.spv")
+  set(ENTRY_POINTS -entry vertMain -entry fragMain)
+
+  add_custom_command(
+          OUTPUT "${SHADER_OUTPUT}"
+          COMMAND "${CMAKE_COMMAND}" -E make_directory "${SHADER_OUTPUT_DIR}"
+          COMMAND "${SLANGC_EXECUTABLE}" ${SHADER_SOURCES}
+          -target spirv
+          -profile spirv_1_4
+          -emit-spirv-directly
+          -fvk-use-entrypoint-name
+          ${ENTRY_POINTS}
+          -o "${SHADER_OUTPUT}"
+          WORKING_DIRECTORY "${SHADER_DIR}"
+          DEPENDS ${SHADER_SOURCES}
+          COMMENT "Compiling Slang shaders"
+          VERBATIM
+  )
+
+  add_custom_target(${TARGET} DEPENDS "${SHADER_OUTPUT}")
+endfunction()
+
+
 find_package(stb REQUIRED)
 set(STB_INCLUDEDIR ${stb_INCLUDE_DIRS})
 
@@ -80,6 +108,9 @@ set(TEMPLATE_DIR ${CMAKE_BINARY_DIR}/${TEMPLATE_NAME})
 add_executable (${TEMPLATE_NAME} src/main.cpp
         src/tinygltf_impl.cpp
         src/glfw_guard.h)
+
+add_slang_shader_target(shader_build SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/shaders/shader.slang")
+add_dependencies(${TEMPLATE_NAME} shader_build)
 
 set_target_properties (${TEMPLATE_NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${TEMPLATE_DIR})
 set_target_properties (${TEMPLATE_NAME} PROPERTIES CXX_STANDARD 20)
@@ -101,23 +132,6 @@ if(WIN32)
     set_target_properties(${TEMPLATE_NAME} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY ${TEMPLATE_DIR})
   endif()
 endif()
-
-# Slang shader
-#set (SHADER_TARGET ${TEMPLATE_NAME}Shader)
-#set (SHADERS_DIR ${TEMPLATE_DIR}/shaders)
-#set (SHADER_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/shader.slang")
-#set (ENTRY_POINTS -entry vertMain -entry fragMain)
-#add_custom_command(OUTPUT ${SHADERS_DIR} COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADERS_DIR})
-#add_custom_command(
-#  OUTPUT  ${SHADERS_DIR}/slang.spv
-#  COMMAND ${SLANGC_EXECUTABLE} ${SHADER_SOURCES} -target spirv -profile spirv_1_4 -emit-spirv-directly -fvk-use-entrypoint-name ${ENTRY_POINTS} -o ${TEMPLATE_DIR}/shaders/slang.spv
-#  WORKING_DIRECTORY ${SHADERS_DIR}
-#  DEPENDS ${SHADERS_DIR} ${SHADER_SOURCES}
-#  COMMENT "Compiling Slang Shaders"
-#  VERBATIM
-#)
-#add_custom_target(${SHADER_TARGET} DEPENDS ${SHADERS_DIR}/slang.spv)
-#add_dependencies(${TEMPLATE_NAME} ${SHADER_TARGET})
 
 # Assets
 #set (ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets/")
