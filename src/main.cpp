@@ -527,6 +527,7 @@ private:
 
     void recordCommandBuffer(uint32_t imageIndex) {
         auto &commandBuffer = commandBuffers[frameIndex];
+        commandBuffer.begin({});
         //prima di iniziare il rendering, transiziona l'immagine dello swapchain a vk::imagelayout::ecolorattachmentoptimal
         transition_image_layout(
             imageIndex,
@@ -607,7 +608,7 @@ private:
             .imageMemoryBarrierCount = 1,
             .pImageMemoryBarriers = &barrier
         };
-        commandBuffer.pipelineBarrier2(dependencyInfo);
+        commandBuffers[frameIndex].pipelineBarrier2(dependencyInfo);
     }
 
     void createSyncObjects(){
